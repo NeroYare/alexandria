@@ -552,7 +552,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--model", default=os.environ.get("OLLAMA_MODEL"), help="modelo de Ollama (def. qwen2.5:3b o qwen2.5-coder:3b)")
     p.add_argument("--host", default=os.environ.get("OLLAMA_HOST", DEFAULT_HOST))
     p.add_argument("--max-iter", type=int, default=12, help="máximo de iteraciones del bucle (def. 12)")
-    p.add_argument("--num-ctx", type=int, default=16384, help="ventana de contexto de Ollama (def. 16384)")
+    p.add_argument("--num-ctx", type=int, default=8192, help="ventana de contexto de Ollama (def. 16384)")
     p.add_argument("--temperature", type=float, default=0.2)
     p.add_argument("--auto", action="store_true", help="ejecutar sin pedir confirmación")
     return p.parse_args()

@@ -49,6 +49,8 @@ class EncapsulatedTUI:
         self._current_assistant: ChatEntry | None = None
         self._auto_scroll: bool = True
         self._scroll_row: int = 0
+        self._render_cache_key: Any = None
+        self._render_cache_val: Any = None
 
         self.input_buffer = Buffer(
             name="input",
@@ -121,10 +123,7 @@ class EncapsulatedTUI:
             else:
                 self.input_buffer.history_forward()
 
-        @kb.add("<any>")
-        def _(event: Any) -> None:
-            self._last_key_time = time.monotonic()
-            event.app.current_buffer.insert_text(event.data)
+
 
         @kb.add("c-x")
         def _(event: Any) -> None:
@@ -336,7 +335,12 @@ class EncapsulatedTUI:
             self.chat_window.vertical_scroll = max(0, self._scroll_row - 12) if not self._auto_scroll else max(0, max_row - 5)
         except Exception:
             pass
-        return to_formatted_text(ANSI(full_text))
+        cache_key = (len(snapshot), snapshot[-1].text if snapshot else '', self.verbose)
+        if cache_key == self._render_cache_key and self._render_cache_val is not None:
+            return self._render_cache_val
+        self._render_cache_key = cache_key
+        self._render_cache_val = to_formatted_text(ANSI(full_text))
+        return self._render_cache_val
 
     def _render_status(self) -> Any:
         mode = "/plan" if self.agent.plan_mode else "/auto"

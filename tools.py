@@ -705,14 +705,14 @@ def buscar_internet(query: str) -> str:
     results: list[dict[str, Any]] = []
     engine = ""
     try:
-        results = _playwright_search(q)
-        engine = 'Playwright (Chromium)'
+        results = _ddgs_search(q)
+        engine = "Google/DuckDuckGo vía ddgs"
     except Exception as exc:
-        notes.append(f'Playwright ({type(exc).__name__})')
+        notes.append(f"ddgs ({type(exc).__name__})")
     if not results:
         try:
-            results = _ddgs_search(q)
-            engine = "Google/DuckDuckGo vía ddgs"
+            results = _playwright_search(q)
+            engine = "Playwright (Chromium)"
         except ImportError:
             notes.append("ddgs no está instalado (pip install ddgs)")
         except Exception as exc:  # noqa: BLE001
