@@ -154,7 +154,7 @@ class TerminalUI:
     # -- herramientas
     def tool_call(self, name: str, args: dict[str, Any]) -> None:
         rendered = ", ".join(f"{k}={_short(v)}" for k, v in args.items())
-        print(f"{C.YELLOW}  ⚙ {name}({rendered}){C.RESET}")
+        print(f"{C.YELLOW}  » {name}({rendered}){C.RESET}")
 
     def tool_result(self, name: str, result: str) -> None:
         color = C.RED if result.startswith(("ERROR", "El usuario RECHAZ")) else C.DIM
@@ -219,10 +219,14 @@ HELP_TEXT = """Comandos:
   /iter N          cambia el máximo de iteraciones del bucle del agente
   /ctx             muestra el uso de memoria de la conversación
   /tools           lista las herramientas disponibles
+  /mouse [on|off]  rueda del mouse para desplazar (off = poder seleccionar y copiar texto)
   /exit            sale (también Ctrl+D)
 
 Atajos en consola Windows:
-  ↑ / ↓            navega por el historial de mensajes anteriores
+  ↑ / ↓            navega por el historial de mensajes anteriores (se guarda entre sesiones)
+  Rueda / PageUp / PageDown   desplaza el chat · Ctrl+↑/↓ de 8 en 8
+  End / Ctrl+End   ir al final del chat · Ctrl+Home al inicio
+  Shift+arrastrar  seleccionar texto con el mouse (si la rueda está activa)
   Ctrl+L           limpia la pantalla
   Ctrl+P           alterna entre /plan y /auto
   Ctrl+T           alterna vista detallada (ver/ocultar proceso en vivo)
@@ -252,6 +256,9 @@ def cmd_model(arg: str, client: OllamaClient, ui: TerminalUI) -> None:
         missing = [m for m in SUGGESTED_MODELS if m not in installed]
         if missing:
             ui.info("Sugeridos sin instalar: " + ", ".join(f"{m} (ollama pull {m})" for m in missing))
+        if not getattr(ui, "supports_input", True):      # dentro de la TUI no hay input()
+            ui.info("Elige con /model <número o nombre>   (ej. /model 2)")
+            return
         try:
             arg = input("Número o nombre (Enter para cancelar): ").strip()
         except (EOFError, KeyboardInterrupt):
@@ -292,7 +299,7 @@ def _print_history(agent: Agent, ui: TerminalUI) -> None:
             if calls:
                 names = ", ".join((c.get("function") or {}).get("name", "?") for c in calls)
                 extra = f" | {preview}" if preview else ""
-                print(f"  {C.CYAN}{idx}. [alex]{C.RESET} ⚙ {names}{extra}")
+                print(f"  {C.CYAN}{idx}. [alex]{C.RESET} » {names}{extra}")
             else:
                 print(f"  {C.CYAN}{idx}. [alex]{C.RESET} {preview}")
         elif role == "tool":
@@ -552,7 +559,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--model", default=os.environ.get("OLLAMA_MODEL"), help="modelo de Ollama (def. qwen2.5:3b o qwen2.5-coder:3b)")
     p.add_argument("--host", default=os.environ.get("OLLAMA_HOST", DEFAULT_HOST))
     p.add_argument("--max-iter", type=int, default=12, help="máximo de iteraciones del bucle (def. 12)")
-    p.add_argument("--num-ctx", type=int, default=8192, help="ventana de contexto de Ollama (def. 16384)")
+    p.add_argument("--num-ctx", type=int, default=12288, help="ventana de contexto de Ollama (def. 12288)")
     p.add_argument("--temperature", type=float, default=0.2)
     p.add_argument("--auto", action="store_true", help="ejecutar sin pedir confirmación")
     return p.parse_args()
@@ -568,7 +575,7 @@ def main() -> int:
     agent = Agent(
         client, ui_dummy,
         max_iterations=args.max_iter,
-        auto=args.auto or True,
+        auto=args.auto,
         max_chars=int(args.num_ctx * 3),
     )
 

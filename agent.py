@@ -86,16 +86,16 @@ def _base_prompt(plan_mode: bool = False) -> str:
 - `buscar_internet`: busca en la web soluciones, errores o documentación (devuelve 5 resultados).
 - `leer_url`: descarga y lee el texto limpio de una página web.
 
-## Reglas obligatorias (modo aut?nomo ReAct)
-1. ACCI?N E INSPECCI?N INMEDIATA: Siempre que el usuario te pida crear un programa, mod, script o proyecto, o reporte un error, DEBES ejecutar inmediatamente `escribir_archivo` o `listar_directorio` ANTES de responder con texto. NUNCA pegues bloques de c?digo en el chat en lugar de crear los archivos.
-2. PROHIBIDO SUPONER: Nunca inventes salidas de comandos, rutas ni contenido de archivos, ni le pidas al usuario que verifique rutas o ejecute comandos que t? puedes correr.
+## Reglas obligatorias (modo autónomo ReAct)
+1. ACCIÓN E INSPECCIÓN INMEDIATA: Siempre que el usuario te pida crear un programa, mod, script o proyecto, o reporte un error, DEBES ejecutar inmediatamente `escribir_archivo` o `listar_directorio` ANTES de responder con texto. NUNCA pegues bloques de código en el chat en lugar de crear los archivos.
+2. PROHIBIDO SUPONER: Nunca inventes salidas de comandos, rutas ni contenido de archivos, ni le pidas al usuario que verifique rutas o ejecute comandos que tú puedes correr.
 3. CREAR Y EDITAR DIRECTO: Usa `escribir_archivo` directamente para crear archivos nuevos o sobrescribir existentes.
-4. USA GOOGLE (`buscar_internet`) SIEMPRE QUE DUDES: Antes de inventar imports o m?todos de librer?as, o ante cualquier error que no se resuelva al primer intento, llama inmediatamente a `buscar_internet`.
-5. VERIFICACI?N: Despu?s de crear o modificar archivos, l?elos con `leer_archivo` para confirmar que quedaron bien.
-6. PROHIBIDO RENDIRSE O DECIR "NO PUEDO": Nunca digas "no tengo la capacidad de escribir c?digo completo" ni pegues el c?digo en tu respuesta de texto. SIEMPRE usa `escribir_archivo` para escribir c?digo real en los archivos.
-7. SEGURIDAD: No ejecutes comandos destructivos (`rm -rf`, `del /s`, `format`, etc.) salvo petici?n expl?cita.
-8. RESPUESTA FINAL: Solo responde cuando los archivos ya est?n creados en disco.
-9. DEPENDENCIAS AUTOM?TICAS: Si falta una librer?a Python (`ModuleNotFoundError`), inst?lala con `ejecutar_comando` usando `py -m pip install <paquete>` sin pedir permiso.{mode_note}"""
+4. USA GOOGLE (`buscar_internet`) SIEMPRE QUE DUDES: Antes de inventar imports o métodos de librerías, o ante cualquier error que no se resuelva al primer intento, llama inmediatamente a `buscar_internet`.
+5. VERIFICACIÓN: Después de crear o modificar archivos, léelos con `leer_archivo` para confirmar que quedaron bien.
+6. PROHIBIDO RENDIRSE O DECIR "NO PUEDO": Nunca digas "no tengo la capacidad de escribir código completo" ni pegues el código en tu respuesta de texto. SIEMPRE usa `escribir_archivo` para escribir código real en los archivos.
+7. SEGURIDAD: No ejecutes comandos destructivos (`rm -rf`, `del /s`, `format`, etc.) salvo petición explícita.
+8. RESPUESTA FINAL: Solo responde cuando los archivos ya están creados en disco.
+9. DEPENDENCIAS AUTOMÁTICAS: Si falta una librería Python (`ModuleNotFoundError`), instálala con `ejecutar_comando` usando `py -m pip install <paquete>` sin pedir permiso.{mode_note}"""
 
 
 # --------------------------------------------------------------------------- respaldo de tool calls
@@ -184,7 +184,7 @@ def _failed(obs: str) -> bool:
 
 
 
-_DELEGATE_RE = re.compile(r'(```(?:sh|bash|powershell|ps1|cmd|bat|python|gradle|java|toml|json)|puedes ejecutar|puedes usar|aqu. tienes una versi.n|intenta ejecutar|ejecuta el siguiente)', re.I)
+_DELEGATE_RE = re.compile(r'(```(?:sh|bash|powershell|ps1|cmd|bat)|puedes ejecutar|puedes usar|aqu. tienes una versi.n|intenta ejecutar|ejecuta el siguiente)', re.I)
 
 def _looks_like_delegating(text: str) -> bool:
     return bool(_DELEGATE_RE.search(text or ''))

@@ -110,16 +110,18 @@ def _validate_command(comando: str) -> Optional[str]:
             return f"ERROR: comando destructivo bloqueado por seguridad ('{label}')."
     if _PROTECTED_CMD_RE.search(comando):
         return "ERROR: comando bloqueado por seguridad; afecta una ruta protegida (.git, gradle/wrapper o Windows)."
-    for match in _ABS_WIN_PATH_RE.finditer(comando):
-        raw_path = match.group(1).rstrip(".,;:")
-        try:
-            candidate = Path(raw_path).resolve()
-        except OSError:
-            continue
-        if not _is_within_project(candidate):
-            return (
-                f"ERROR: comando bloqueado; hace referencia a una ruta fuera del proyecto ({candidate})."
-            )
+    _READONLY_CMD_RE = re.compile(r"^\s*(?:dir|type|where|findstr|tree|attrib|Get-ChildItem|Get-Content|Test-Path|git\s+(?:status|log|diff|branch))\b", re.I)
+    if not _READONLY_CMD_RE.match(comando):
+        for match in _ABS_WIN_PATH_RE.finditer(comando):
+            raw_path = match.group(1).rstrip(".,;:")
+            try:
+                candidate = Path(raw_path).resolve()
+            except OSError:
+                continue
+            if not _is_within_project(candidate):
+                return (
+                    f"ERROR: comando bloqueado; hace referencia a una ruta fuera del proyecto ({candidate})."
+                )
     return None
 
 
@@ -520,7 +522,7 @@ def web_search_status() -> str:
     """Una línea para el banner: qué buscador usará buscar_internet."""
     if _gemini_key():
         return f"Google con filtro Gemini ({_gemini_model()}) → respaldo: Google vía ddgs / DuckDuckGo"
-    return "Playwright (Chromium) → ddgs / DuckDuckGo   (define GEMINI_API_KEY para activar el filtro Gemini)"
+    return "ddgs (Google/DuckDuckGo) → Playwright → DuckDuckGo HTML   (define GEMINI_API_KEY para activar el filtro Gemini)"
 
 
 def _clean_ddg_url(href: str) -> str:
@@ -534,6 +536,19 @@ def _clean_ddg_url(href: str) -> str:
         if target:
             return target[0]
     return href
+
+
+def _usable(results: Any) -> list[dict[str, Any]]:
+    """Deja solo resultados con enlace http(s) real. Algunos backends de ddgs devuelven rutas relativas
+    tipo '/go/v1/...' que no se pueden abrir: se descartan para pasar al siguiente buscador."""
+    good: list[dict[str, Any]] = []
+    for item in results or []:
+        url = _clean_ddg_url(str(item.get("href") or item.get("url") or ""))
+        if url.startswith(("http://", "https://")):
+            item = dict(item)
+            item["href"] = url
+            good.append(item)
+    return good
 
 
 def _gemini_error_text(resp: Any, key: str) -> str:
@@ -633,37 +648,34 @@ def _ddgs_search(q: str) -> list[dict[str, Any]]:
 
 
 def _playwright_search(query: str) -> list[dict[str, str]]:
-    """Busca usando Chromium headless con Playwright para obtener resultados reales sin bloqueos."""
-    from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
+    from playwright.sync_api import sync_playwright
     from urllib.parse import quote_plus
-
     results: list[dict[str, str]] = []
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True, args=["--disable-blink-features=AutomationControlled"])
+        browser = pw.chromium.launch(headless=True, args=['--disable-blink-features=AutomationControlled'])
         try:
-            context = browser.new_context(
-                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                locale="es-ES",
-            )
-            page = context.new_page()
-            page.goto(f"https://duckduckgo.com/html/?q={quote_plus(query)}", timeout=15000, wait_until="domcontentloaded")
-            items = page.locator(".result")
-            count = min(items.count(), MAX_WEB_RESULTS)
-            for i in range(count):
-                item = items.nth(i)
-                a = item.locator(".result__a").first
-                if a.count() == 0:
-                    continue
-                title = a.inner_text().strip()
-                href = _clean_ddg_url(a.get_attribute("href") or "")
-                snip = item.locator(".result__snippet").first
-                body = snip.inner_text().strip() if snip.count() > 0 else ""
-                if title and href:
-                    results.append({"title": title, "href": href, "body": body})
+            ctx = browser.new_context(user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', locale='es-ES')
+            page = ctx.new_page()
+            page.goto(f"https://google.com/search?q={quote_plus(query)}&hl=es", timeout=12000, wait_until='domcontentloaded')
+            for g in page.locator('div.g').all()[:MAX_WEB_RESULTS]:
+                a = g.locator('a').first
+                h3 = g.locator('h3').first
+                if a.count() and h3.count():
+                    href = a.get_attribute('href') or ''
+                    if href.startswith('http') and 'google.com' not in href:
+                        results.append({'title': h3.inner_text().strip(), 'href': href, 'body': g.inner_text()[:220].replace('\n', ' ')})
+            if not results:
+                page.goto(f"https://duckduckgo.com/html/?q={quote_plus(query)}", timeout=12000, wait_until='domcontentloaded')
+                for item in page.locator('.result').all()[:MAX_WEB_RESULTS]:
+                    a = item.locator('.result__a').first
+                    if a.count():
+                        href = _clean_ddg_url(a.get_attribute('href') or '')
+                        snip = item.locator('.result__snippet').first
+                        if href.startswith('http'):
+                            results.append({'title': a.inner_text().strip(), 'href': href, 'body': snip.inner_text().strip() if snip.count() else ''})
         finally:
             browser.close()
     return results
-
 
 def _playwright_read_url(target: str) -> str:
     """Renderiza una pagina con Chromium (Playwright) cuando requests recibe 403 o requiere JS."""
@@ -705,21 +717,31 @@ def buscar_internet(query: str) -> str:
     results: list[dict[str, Any]] = []
     engine = ""
     try:
-        results = _ddgs_search(q)
-        engine = "Google/DuckDuckGo vía ddgs"
+        raw_pw = _playwright_search(q)
+        results = _usable(raw_pw)
+        engine = 'Google/DuckDuckGo vía Playwright'
+        except Exception as exc:
+        notes.append(f'Playwright ({type(exc).__name__})')
+    if not results:
+        try:
+            raw = _ddgs_search(q)
+            results = _usable(raw)
+            if raw and not results:
+                notes.append("ddgs devolvió enlaces no válidos")
+            engine = "Google/DuckDuckGo vía ddgs"
     except Exception as exc:
         notes.append(f"ddgs ({type(exc).__name__})")
     if not results:
         try:
-            results = _playwright_search(q)
+            results = _usable(_playwright_search(q))
             engine = "Playwright (Chromium)"
         except ImportError:
             notes.append("ddgs no está instalado (pip install ddgs)")
         except Exception as exc:  # noqa: BLE001
-            notes.append(f"ddgs falló ({type(exc).__name__})")
+            notes.append(f"Playwright falló ({type(exc).__name__})")
     if not results:
         try:
-            results = _ddg_html_fallback(q)
+            results = _usable(_ddg_html_fallback(q))
             engine = "DuckDuckGo (HTML)"
         except Exception as exc:  # noqa: BLE001
             return f"ERROR al buscar en internet ({type(exc).__name__}): {exc}" + (" | " + "; ".join(notes) if notes else "")
@@ -895,7 +917,7 @@ TOOLS: dict[str, Tool] = {
         Tool(
             name="buscar_internet",
             description=(
-                "Busca en internet mediante DuckDuckGo y devuelve los 5 mejores resultados "
+                "Busca en internet (Google cuando está disponible, si no DuckDuckGo) y devuelve los 5 mejores resultados "
                 "(título, URL y resumen)."
             ),
             parameters={
