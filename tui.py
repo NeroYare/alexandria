@@ -44,6 +44,8 @@ class EncapsulatedTUI:
         self._last_key_time: float = 0.0
         self._lock = threading.Lock()
         self._msg_queue: queue.Queue[str] = queue.Queue()
+        self.cancel_event = threading.Event()
+        self.agent.cancel_event = self.cancel_event
         self._current_assistant: ChatEntry | None = None
         self._auto_scroll: bool = True
         self._scroll_row: int = 0
@@ -142,8 +144,7 @@ class EncapsulatedTUI:
         @kb.add("c-t")
         def _(event: Any) -> None:
             self.verbose = not self.verbose
-            estado = "ACTIVADA (todo visible)" if self.verbose else "RESUMIDA"
-            self.info(f"[Ctrl+T] Vista detallada {estado}")
+            self._invalidate()
 
         @kb.add("c-p")
         def _(event: Any) -> None:
@@ -170,7 +171,17 @@ class EncapsulatedTUI:
         def _(event: Any) -> None:
             if self.input_buffer.text:
                 self.input_buffer.text = ""
-            elif not self.busy:
+            elif self.busy:
+                self.cancel_event.set()
+                while not self._msg_queue.empty():
+                    try:
+                        self._msg_queue.get_nowait()
+                        self._msg_queue.task_done()
+                    except Exception:
+                        break
+                self.status_label = "cancelando..."
+                self._invalidate()
+            else:
                 event.app.exit()
 
         @kb.add("pageup")
@@ -217,6 +228,7 @@ class EncapsulatedTUI:
         self._invalidate()
 
     def thinking_stop(self) -> None:
+        self._t0 = time.time()
         self.status_label = "ejecutando" if self.busy else "listo"
         self._invalidate()
 
@@ -324,12 +336,15 @@ class EncapsulatedTUI:
     def _worker(self) -> None:
         while True:
             msg = self._msg_queue.get()
+            self.cancel_event.clear()
             self.busy = True
             self._t0 = time.time()
             self.status_label = "pensando"
             self._invalidate()
             try:
                 self.agent.run(msg)
+            except KeyboardInterrupt:
+                self.warn("Interrumpido por el usuario (Ctrl+C).")
             except Exception as exc:
                 self.error(f"Error en el agente: {exc}")
             finally:

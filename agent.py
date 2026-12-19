@@ -285,7 +285,8 @@ class Agent:
         self.max_messages = max_messages                    # 0 = conserva toda la sesión hasta /clear
         self.max_chars = max_chars                          # límite de seguridad para el contexto (~16384 tokens)
         self.messages: list[dict[str, Any]] = []
-        self._temp_bump = 0.0                               # sube la temperatura si el modelo se atasca
+        self._temp_bump = 0.0
+        self.cancel_event = None                               # sube la temperatura si el modelo se atasca
         self.reset()
 
     # ---- estado
@@ -551,6 +552,8 @@ class Agent:
         state: dict[str, Any] = {"visible": None, "buf": ""}
 
         def on_token(piece: str) -> None:
+            if getattr(self, 'cancel_event', None) is not None and self.cancel_event.is_set():
+                raise KeyboardInterrupt()
             if state["visible"] is None:
                 state["buf"] += piece
                 head = state["buf"].lstrip()
@@ -588,6 +591,8 @@ class Agent:
         return reply, bool(state["visible"])
 
     def _run_tool_call(self, call: dict[str, Any]) -> None:
+        if getattr(self, 'cancel_event', None) is not None and self.cancel_event.is_set():
+            raise KeyboardInterrupt()
         fn = call.get("function") or {}
         name = fn.get("name", "")
         args = _normalize_args(fn.get("arguments"))
