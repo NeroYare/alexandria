@@ -646,7 +646,7 @@ def _playwright_search(query: str) -> list[dict[str, str]]:
                 locale="es-ES",
             )
             page = context.new_page()
-            page.goto(f"https://duckduckgo.com{quote_plus(query)}", timeout=15000, wait_until="domcontentloaded")
+            page.goto(f"https://duckduckgo.com/html/?q={quote_plus(query)}", timeout=15000, wait_until="domcontentloaded")
             items = page.locator(".result")
             count = min(items.count(), MAX_WEB_RESULTS)
             for i in range(count):

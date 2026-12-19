@@ -464,6 +464,17 @@ class Agent:
                 self.ui.warn("El modelo intentó rendirse; le pido que pruebe otro enfoque…")
                 continue
 
+            if (
+                not tool_calls and giveup_nudges < 2 and content.strip()
+                and any(p in content.lower() for p in ("asistente de texto", "no tengo la capacidad", "no puedo acceder", "no puedo ejecutar", "manualmente en tu terminal", "```sh", "```bash", "```powershell", "```cmd"))
+            ):
+                giveup_nudges += 1
+                self._temp_bump = min(0.6, self._temp_bump + 0.2)
+                self.messages.append({"role": "assistant", "content": content})
+                self.messages.append({"role": "user", "content": "ERROR: Eres Alexandria, un agente local con herramientas reales conectadas (`buscar_internet`, `leer_archivo`, `escribir_archivo`, `ejecutar_comando`). PROHIBIDO decir que eres un asistente de texto o dar comandos manuales. Llama AHORA MISMO a la herramienta correspondiente."})
+                self.ui.warn("Alexandria intentó dar excusa de texto; forzando uso de herramienta...")
+                continue
+
             assistant_msg: dict[str, Any] = {"role": "assistant", "content": content}
             if tool_calls:
                 assistant_msg["tool_calls"] = tool_calls
