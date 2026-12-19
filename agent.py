@@ -184,7 +184,7 @@ def _failed(obs: str) -> bool:
 
 
 
-_DELEGATE_RE = re.compile(r'(```(?:sh|bash|powershell|ps1|cmd|bat|python)|puedes ejecutar|puedes usar|aqu. tienes una versi.n|intenta ejecutar|ejecuta el siguiente)', re.I)
+_DELEGATE_RE = re.compile(r'(```(?:sh|bash|powershell|ps1|cmd|bat|python|gradle|java|toml|json)|puedes ejecutar|puedes usar|aqu. tienes una versi.n|intenta ejecutar|ejecuta el siguiente)', re.I)
 
 def _looks_like_delegating(text: str) -> bool:
     return bool(_DELEGATE_RE.search(text or ''))
@@ -454,7 +454,12 @@ class Agent:
                 giveup_nudges += 1
                 self._temp_bump = min(0.6, self._temp_bump + 0.2)
                 self.messages.append({"role": "assistant", "content": content})
-                self.messages.append({"role": "user", "content": "PROHIBIDO dar comandos o bloques de codigo al usuario. Si conoces la solucion o alternativa, APLICALA TU MISMA ahora mismo invocando ejecutar_comando o escribir_archivo. " + _nudge_message(attempts)})
+                nudge_txt = (
+                    ("PROHIBIDO dar comandos o bloques de codigo al usuario. APLICA TU MISMA la solucion llamando a ejecutar_comando o escribir_archivo. " + _nudge_message(attempts))
+                    if self._last_observation_failed() else
+                    "PROHIBIDO escribir bloques de codigo o comandos en el chat. No inventes errores: invoca directamente la herramienta que falta (como listar_directorio o ejecutar_comando) y responde breve."
+                )
+                self.messages.append({"role": "user", "content": nudge_txt})
                 self.ui.warn("El modelo intentó rendirse; le pido que pruebe otro enfoque…")
                 continue
 
