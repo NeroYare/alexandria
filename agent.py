@@ -212,28 +212,12 @@ def _used_commands(attempts: list[tuple[str, str, str]], limit: int = 5) -> str:
     return "; ".join(seen[-limit:])
 
 
-def _unstick_hint(level: int, previous: str, attempts: list[tuple[str, str, str]]) -> str:
-    """Observación que recibe el modelo al repetir una llamada: sube de exigencia con cada atasco."""
-    prev = previous.strip().replace("\n", " ")[:250]
-    used = _used_commands(attempts)
-    if level == 1:
-        return (
-            f"AVISO: ya ejecutaste esta llamada idéntica y obtuviste: «{prev}». Repetirla no cambia nada. "
-            "Prueba un enfoque DIFERENTE ahora mismo: otro comando o ruta, leer otro archivo, o buscar el "
-            "error exacto con `buscar_internet`. No respondas todavía al usuario."
-        )
-    if level == 2:
-        return (
-            "AVISO (2): sigues repitiendo. Usa AHORA `buscar_internet` con el mensaje de error exacto (o la tarea "
-            "en pocas palabras), luego `leer_url` con el mejor resultado, y aplica lo que encuentres."
-            + (f" Ya probaste: {used}." if used else "")
-        )
+def _unstick_hint(strikes: int, prev_obs: str, attempts: list[tuple[str, str, str]]) -> str:
     return (
-        "AVISO (3): estás atascado. Piensa 3 causas posibles distintas, elige la más fácil de comprobar y "
-        f"compruébala con una herramienta usando un comando DIFERENTE a los ya probados ({used}). Si falta una "
-        "librería, instálala; si falta una ruta, búscala con `where`/`dir` (Windows) o `which`/`ls` (Linux)."
+        'AVISO DEL SISTEMA: Ya ejecutaste esta misma llamada antes y obtuviste:\n'
+        f'{prev_obs}\n'
+        'NO repitas la llamada ni crees archivos de prueba. Usa esta informacion que ya tienes para responder directamente al usuario AHORA MISMO.'
     )
-
 
 def _stale_error_hint(count: int) -> str:
     return (

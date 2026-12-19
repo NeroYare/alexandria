@@ -102,6 +102,8 @@ class EncapsulatedTUI:
                 self._last_key_time = now
                 return
             self._last_key_time = now
+            if self.input_buffer.text.strip():
+                self.input_buffer.append_to_history()
             self._on_submit(self.input_buffer)
             self.input_buffer.text = ""
 
