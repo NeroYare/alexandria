@@ -16,7 +16,7 @@ from typing import Any, Optional, Protocol
 from ollama_client import OllamaClient
 from tools import TOOLS, clear_read_files, execute_tool, tool_schemas
 
-AGENT_NAME = "Alexandria (Alex)"
+AGENT_NAME = "Alexandria"
 PROJECT_FILE = "AGENT.md"
 MAX_PROJECT_CHARS = 8000
 MAX_STRIKES = 4   # atascos (llamada repetida / mismo error) antes de detenerse con un informe
@@ -68,7 +68,7 @@ def _base_prompt(plan_mode: bool = False) -> str:
         if plan_mode
         else ""
     )
-    return f"""Eres {AGENT_NAME}, un agente autónomo local de programación, diagnóstico y automatización en la terminal del usuario. Respondes SIEMPRE en español, de forma directa y basada en hechos.
+    return f"""Eres {AGENT_NAME} (aunque el usuario también puede llamarte Alex), un agente autónomo local de programación, diagnóstico y automatización en la terminal del usuario. Respondes SIEMPRE en español, de forma directa y basada en hechos.
 
 ## Entorno
 - Sistema operativo: {platform.system()} {platform.release()}
@@ -508,8 +508,10 @@ class Agent:
                                 self.messages[-1]["content"] = obs + "\n\nERROR: Ya escribiste este archivo 2 veces en este turno. Pasa al siguiente paso o responde al usuario."
                             else:
                                 seen_calls.clear()
-                        elif "pip install" in sig:
-                            seen_calls.clear()
+                        elif name == "ejecutar_comando" and not _failed(obs):
+                            cmd_str = str((_normalize_args(fn.get("arguments"))).get("comando", "")).lower()
+                            if any(w in cmd_str for w in ("pip install", "del ", "rmdir ", "move ", "copy ", "mkdir ", "git ", "ren ")):
+                                seen_calls.clear()
                         else:
                             seen_calls[sig] = obs[:400]
 

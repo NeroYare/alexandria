@@ -1,4 +1,4 @@
-"""Alexandria (Alex): agente de línea de comandos 100% local sobre Ollama.
+"""Alexandria: agente de línea de comandos 100% local sobre Ollama.
 
 Uso:
     python main.py
@@ -167,7 +167,7 @@ class TerminalUI:
             print(f"{color}  │ … (+{len(lines) - 12} líneas · Ctrl+T para ver todo){C.RESET}")
 
     def confirm(self, name: str, args: dict[str, Any]) -> str:
-        print(f"{C.BOLD}{C.YELLOW}  ? Alexandria (Alex) quiere ejecutar una acción que modifica tu sistema:{C.RESET}")
+        print(f"{C.BOLD}{C.YELLOW}  ? Alexandria quiere ejecutar una acción que modifica tu sistema:{C.RESET}")
         if name == "ejecutar_comando":
             print(f"    {C.BOLD}$ {args.get('comando', '')}{C.RESET}")
         elif name == "escribir_archivo":
@@ -228,7 +228,7 @@ Atajos en consola Windows:
   Ctrl+T           alterna vista detallada (ver/ocultar proceso en vivo)
   Ctrl+C           cancela la entrada o ejecución actual sin cerrar el programa
 
-Escribe cualquier otra cosa para hablar con Alexandria (Alex)."""
+Escribe cualquier otra cosa para hablar con Alexandria."""
 
 
 def resolve_model(client: OllamaClient, wanted: str, installed: list[str]) -> str | None:
