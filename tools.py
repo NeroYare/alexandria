@@ -698,8 +698,7 @@ def _playwright_read_url(target: str) -> str:
 
 
 def buscar_internet(query: str) -> str:
-    """Busca en internet. Orden: 1) Google con filtro Gemini (si hay GEMINI_API_KEY), 2) Google vía ddgs,
-    3) DuckDuckGo HTML. Devuelve un resumen/5 resultados con título, URL y texto."""
+    """Busca en internet: 1) Gemini (si hay API key), 2) Google/DuckDuckGo via Playwright, 3) ddgs, 4) DDG HTML."""
     if not isinstance(query, str) or not query.strip():
         return "ERROR: 'query' debe ser un texto no vacío."
     q = query.strip()
@@ -716,34 +715,29 @@ def buscar_internet(query: str) -> str:
 
     results: list[dict[str, Any]] = []
     engine = ""
+
     try:
         raw_pw = _playwright_search(q)
-        results = _usable(raw_pw)
-        engine = 'Google/DuckDuckGo vía Playwright'
-        except Exception as exc:
-        notes.append(f'Playwright ({type(exc).__name__})')
+        results = _usable(raw_pw) if "_usable" in globals() else raw_pw
+        engine = "Google/DuckDuckGo vía Playwright"
+    except Exception as exc:
+        notes.append(f"Playwright ({type(exc).__name__})")
+
     if not results:
         try:
             raw = _ddgs_search(q)
-            results = _usable(raw)
+            results = _usable(raw) if "_usable" in globals() else raw
             if raw and not results:
                 notes.append("ddgs devolvió enlaces no válidos")
             engine = "Google/DuckDuckGo vía ddgs"
-    except Exception as exc:
-        notes.append(f"ddgs ({type(exc).__name__})")
+        except Exception as exc:
+            notes.append(f"ddgs ({type(exc).__name__})")
+
     if not results:
         try:
-            results = _usable(_playwright_search(q))
-            engine = "Playwright (Chromium)"
-        except ImportError:
-            notes.append("ddgs no está instalado (pip install ddgs)")
-        except Exception as exc:  # noqa: BLE001
-            notes.append(f"Playwright falló ({type(exc).__name__})")
-    if not results:
-        try:
-            results = _usable(_ddg_html_fallback(q))
+            results = _ddg_html_fallback(q)
             engine = "DuckDuckGo (HTML)"
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return f"ERROR al buscar en internet ({type(exc).__name__}): {exc}" + (" | " + "; ".join(notes) if notes else "")
 
     if not results:
