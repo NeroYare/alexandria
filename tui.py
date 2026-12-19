@@ -109,13 +109,6 @@ class EncapsulatedTUI:
             self._on_submit(self.input_buffer)
             self.input_buffer.text = ""
 
-        @kb.add("up")
-        def _(event: Any) -> None:
-            if self.input_buffer.document.cursor_position_row > 0:
-                self.input_buffer.cursor_up()
-            else:
-                self.input_buffer.history_backward()
-
         @kb.add("down")
         def _(event: Any) -> None:
             if self.input_buffer.document.cursor_position_row < self.input_buffer.document.line_count - 1:
@@ -155,6 +148,42 @@ class EncapsulatedTUI:
                     data = ""
             if data:
                 self.input_buffer.insert_text(data.replace("\r\n", "\n").replace("\r", "\n"))
+
+        @kb.add("up")
+        def _(event: Any) -> None:
+            if self.input_buffer.document.cursor_position_row > 0:
+                self.input_buffer.cursor_up()
+            else:
+                self.input_buffer.history_backward()
+
+        @kb.add("down")
+        def _(event: Any) -> None:
+            if self.input_buffer.document.cursor_position_row < self.input_buffer.document.line_count - 1:
+                self.input_buffer.cursor_down()
+            else:
+                self.input_buffer.history_forward()
+
+        @kb.add("pageup")
+        @kb.add("c-up")
+        def _(event: Any) -> None:
+            self._auto_scroll = False
+            self._scroll_row = max(0, self._scroll_row - 12)
+            self._invalidate()
+
+        @kb.add("pagedown")
+        @kb.add("c-down")
+        def _(event: Any) -> None:
+            self._auto_scroll = False
+            self._scroll_row += 12
+            self._invalidate()
+
+        @kb.add("end")
+        def _(event: Any) -> None:
+            if not self.input_buffer.text:
+                self._auto_scroll = True
+                self._invalidate()
+            else:
+                self.input_buffer.cursor_position = len(self.input_buffer.text)
 
         @kb.add("c-t")
         def _(event: Any) -> None:
@@ -199,7 +228,6 @@ class EncapsulatedTUI:
             else:
                 event.app.exit()
 
-        @kb.add("pageup")
         @kb.add("c-up")
         def _(event: Any) -> None:
             self._auto_scroll = False
@@ -324,22 +352,19 @@ class EncapsulatedTUI:
                 lines.append(f"\033[31m✖ {e.text}\033[0m")
 
         full_text = "\n".join(lines) if lines else f"\033[2mBienvenido a BlackHole. Escribe abajo incluso mientras trabaja.\033[0m"
-        total_lines = full_text.count("\n") + 1
-        max_row = max(0, total_lines - 1)
+        cache_key = (len(snapshot), snapshot[-1].text if snapshot else '', self.verbose)
+        if cache_key != self._render_cache_key or self._render_cache_val is None:
+            self._render_cache_key = cache_key
+            self._render_cache_val = to_formatted_text(ANSI(full_text))
+
+        # Contar lineas reales (incluyendo saltos dentro de fragments)
+        real_lines = sum(frag[1].count("\n") for frag in self._render_cache_val) + 1
+        max_row = max(0, real_lines - 1)
         if self._auto_scroll or self._scroll_row >= max_row:
             self._scroll_row = max_row
             self._auto_scroll = True
         else:
             self._scroll_row = max(0, self._scroll_row)
-        try:
-            self.chat_window.vertical_scroll = max(0, self._scroll_row - 12) if not self._auto_scroll else max(0, max_row - 5)
-        except Exception:
-            pass
-        cache_key = (len(snapshot), snapshot[-1].text if snapshot else '', self.verbose)
-        if cache_key == self._render_cache_key and self._render_cache_val is not None:
-            return self._render_cache_val
-        self._render_cache_key = cache_key
-        self._render_cache_val = to_formatted_text(ANSI(full_text))
         return self._render_cache_val
 
     def _render_status(self) -> Any:
