@@ -185,16 +185,26 @@ class EncapsulatedTUI:
                 event.app.exit()
 
         @kb.add("pageup")
+        @kb.add("c-up")
         def _(event: Any) -> None:
             self._auto_scroll = False
-            self._scroll_row = max(0, self._scroll_row - 10)
+            self._scroll_row = max(0, self._scroll_row - 8)
             self._invalidate()
 
         @kb.add("pagedown")
+        @kb.add("c-down")
         def _(event: Any) -> None:
-            self._scroll_row += 10
-            self._auto_scroll = True
+            self._auto_scroll = False
+            self._scroll_row += 8
             self._invalidate()
+
+        @kb.add("end")
+        def _(event: Any) -> None:
+            if not self.input_buffer.text:
+                self._auto_scroll = True
+                self._invalidate()
+            else:
+                self.input_buffer.cursor_position = len(self.input_buffer.text)
 
         style = Style.from_dict({"status": "bg:#1e293b #94a3b8"})
 
@@ -298,8 +308,12 @@ class EncapsulatedTUI:
 
         full_text = "\n".join(lines) if lines else f"\033[2mBienvenido a BlackHole. Escribe abajo incluso mientras trabaja.\033[0m"
         total_lines = full_text.count("\n") + 1
-        if self._auto_scroll:
-            self._scroll_row = max(0, total_lines - 1)
+        max_row = max(0, total_lines - 1)
+        if self._auto_scroll or self._scroll_row >= max_row:
+            self._scroll_row = max_row
+            self._auto_scroll = True
+        else:
+            self._scroll_row = max(0, self._scroll_row)
         return to_formatted_text(ANSI(full_text))
 
     def _render_status(self) -> Any:
