@@ -5,6 +5,7 @@ Uso:
     python main.py --model qwen2.5-coder:7b --auto --max-iter 20
 """
 from __future__ import annotations
+from tui import EncapsulatedTUI
 
 import argparse
 import os
@@ -316,7 +317,7 @@ def handle_command(line: str, agent: Agent, client: OllamaClient, ui: TerminalUI
     cmd, arg = cmd.lower(), arg.strip()
 
     if cmd in ("/exit", "/quit", "/salir"):
-        ui.info("Saliendo de Alexandria (Alex)...")
+        ui.info("Saliendo de BlackHole...")
         return False
     if cmd == "/help":
         print(HELP_TEXT)
@@ -547,7 +548,7 @@ def banner(agent: Agent, client: OllamaClient) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Alexandria (Alex): agente CLI local sobre Ollama.")
+    p = argparse.ArgumentParser(description="BlackHole: agente CLI local sobre Ollama.")
     p.add_argument("--model", default=os.environ.get("OLLAMA_MODEL"), help="modelo de Ollama (def. qwen2.5:3b o qwen2.5-coder:3b)")
     p.add_argument("--host", default=os.environ.get("OLLAMA_HOST", DEFAULT_HOST))
     p.add_argument("--max-iter", type=int, default=12, help="máximo de iteraciones del bucle (def. 12)")
@@ -563,74 +564,28 @@ def main() -> int:
     explicit_model = args.model
     initial_model = explicit_model or DEFAULT_MODELS[0]
     client = OllamaClient(host=host, model=initial_model, num_ctx=args.num_ctx, temperature=args.temperature)
-    ui = TerminalUI()
+    ui_dummy = TerminalUI()
     agent = Agent(
-        client, ui,
+        client, ui_dummy,
         max_iterations=args.max_iter,
-        auto=args.auto,
-        max_chars=int(args.num_ctx * 3),  # ~3 caracteres por token para aprovechar num_ctx=16384
+        auto=args.auto or True,
+        max_chars=int(args.num_ctx * 3),
     )
 
-    # Comprobación previa: Ollama arriba y modelo instalado.
     try:
         installed = client.list_models()
         candidates = [explicit_model] if explicit_model else list(DEFAULT_MODELS)
         match = next((m for cand in candidates if (m := resolve_model(client, cand, installed))), None)
         if match:
             client.model = match
-        else:
-            ui.warn(f"El modelo '{client.model}' no está instalado. Ejecuta: ollama pull {client.model}  (o usa /model)")
-    except OllamaError as exc:
-        ui.warn(str(exc))
+    except OllamaError:
+        pass
 
-    banner(agent, client)
-    reader = ConsoleReader()
-
-    def build_prompt() -> str:
-        prompt = f"{_rl(C.BOLD + C.GREEN)}tú{_rl(C.RESET)}"
-        if agent.plan_mode:
-            prompt += f" {_rl(C.CYAN)}[plan]{_rl(C.RESET)}"
-        elif agent.auto:
-            prompt += f" {_rl(C.YELLOW)}[auto]{_rl(C.RESET)}"
-        return prompt + f"{_rl(C.BOLD + C.GREEN)} ›{_rl(C.RESET)} "
-
-    def toggle_verbose() -> None:
-        ui.verbose = not ui.verbose
-        estado = "ACTIVADA (mostrando código y salida completa)" if ui.verbose else "DESACTIVADA (vista compacta)"
-        ui.info(f"Vista detallada (Ctrl+T) {estado}.")
-
-    while True:
-        try:
-            line = reader.read_line(build_prompt, lambda: toggle_plan_auto(agent, ui), toggle_verbose).strip()
-        except EOFError:
-            print()
-            break
-        except KeyboardInterrupt:
-            print()
-            ui.info("Entrada cancelada (usa /exit o Ctrl+D para salir).")
-            continue
-
-        if not line:
-            continue
-        if line.startswith("/"):
-            if not handle_command(line, agent, client, ui):
-                break
-            continue
-
-        try:
-            agent.run(line)
-            print()
-        except KeyboardInterrupt:
-            ui.stream_end()
-            ui.warn("Interrumpido por el usuario.")
-        except OllamaError as exc:
-            ui.stream_end()
-            ui.error(str(exc))
-
-    ui.info("Hasta luego.")
+    tui = EncapsulatedTUI(agent=agent, client=client, command_handler=handle_command, banner_fn=banner)
+    agent.ui = tui
+    tui.run()
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
-

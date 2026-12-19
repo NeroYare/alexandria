@@ -183,6 +183,12 @@ def _failed(obs: str) -> bool:
     return bool(m) and int(m.group(1)) != 0
 
 
+
+_DELEGATE_RE = re.compile(r'(```(?:sh|bash|powershell|ps1|cmd|bat|python)|puedes ejecutar|puedes usar|aqu. tienes una versi.n|intenta ejecutar|ejecuta el siguiente)', re.I)
+
+def _looks_like_delegating(text: str) -> bool:
+    return bool(_DELEGATE_RE.search(text or ''))
+
 def _looks_like_giving_up(text: str) -> bool:
     return len(text) < 600 and bool(_GIVE_UP_RE.search(text))
 
@@ -410,6 +416,7 @@ class Agent:
         giveup_nudges = 0
         strikes = 0                                  # veces que se atascó (llamada repetida o mismo error)
         seen_calls: dict[str, str] = {}              # firma de llamada -> resultado que obtuvo
+        write_counts: dict[str, int] = {}
         fail_counts: dict[str, int] = {}             # inicio de un error -> veces que apareció
         attempts: list[tuple[str, str, str]] = []    # (herramienta, argumentos, resultado)
         while iteration < self.max_iterations:
@@ -425,7 +432,7 @@ class Agent:
                     content = ""
 
             # Bloquea alucinaciones donde el modelo imita <tool_response> en vez de llamar una herramienta
-            if not tool_calls and "<tool_response>" in content and fake_tool_retries < 2:
+            if not tool_calls and "<tool_response>" in content and fake_tool_retries < 3:
                 fake_tool_retries += 1
                 self.messages.append({"role": "assistant", "content": content})
                 self.messages.append({
@@ -441,14 +448,13 @@ class Agent:
             # El modelo se rinde ("pídemelo de otra manera", "no puedo") justo tras un fallo o un atasco:
             # en vez de aceptarlo, se le exige otro enfoque (máx. 2 veces por petición).
             if (
-                not tool_calls and giveup_nudges < 2 and content.strip()
-                and (strikes > 0 or giveup_nudges > 0 or self._last_observation_failed())
-                and _looks_like_giving_up(content)
+                not tool_calls and not self.plan_mode and giveup_nudges < 2 and content.strip()
+                and (_looks_like_delegating(content) or ((strikes > 0 or giveup_nudges > 0 or self._last_observation_failed()) and _looks_like_giving_up(content)))
             ):
                 giveup_nudges += 1
                 self._temp_bump = min(0.6, self._temp_bump + 0.2)
                 self.messages.append({"role": "assistant", "content": content})
-                self.messages.append({"role": "user", "content": _nudge_message(attempts)})
+                self.messages.append({"role": "user", "content": "PROHIBIDO dar comandos o bloques de codigo al usuario. Si conoces la solucion o alternativa, APLICALA TU MISMA ahora mismo invocando ejecutar_comando o escribir_archivo. " + _nudge_message(attempts)})
                 self.ui.warn("El modelo intentó rendirse; le pido que pruebe otro enfoque…")
                 continue
 
@@ -489,7 +495,15 @@ class Agent:
                     attempts.append((name, _short_args(fn.get("arguments")), obs))
 
                     if "Debes leer el archivo" not in obs:
-                        if any(k in sig for k in ("pip install", "escribir_archivo", "reemplazar_texto")):
+                        if name in ("escribir_archivo", "reemplazar_texto"):
+                            r_path = str((_normalize_args(fn.get("arguments"))).get("ruta", ""))
+                            write_counts[r_path] = write_counts.get(r_path, 0) + 1
+                            if write_counts[r_path] > 2:
+                                strikes += 1
+                                self.messages[-1]["content"] = obs + "\n\nERROR: Ya escribiste este archivo 2 veces en este turno. Pasa al siguiente paso o responde al usuario."
+                            else:
+                                seen_calls.clear()
+                        elif "pip install" in sig:
                             seen_calls.clear()
                         else:
                             seen_calls[sig] = obs[:400]
@@ -541,7 +555,12 @@ class Agent:
                     self.ui.stream_token(state["buf"])
                 state["buf"] = ""
             elif state["visible"]:
-                self.ui.stream_token(piece)
+                state["buf"] += piece
+                if "<tool_response" in state["buf"] or "<tool_call" in state["buf"]:
+                    state["visible"] = False
+                    self.ui.stream_end()
+                else:
+                    self.ui.stream_token(piece)
 
         self._ensure_system_prompt()
         base_temp = self.client.temperature
