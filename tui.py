@@ -41,6 +41,7 @@ class EncapsulatedTUI:
         self.busy: bool = False
         self.status_label: str = "listo"
         self._t0: float = 0.0
+        self._last_key_time: float = 0.0
         self._lock = threading.Lock()
         self._msg_queue: queue.Queue[str] = queue.Queue()
         self._current_assistant: ChatEntry | None = None
@@ -93,8 +94,31 @@ class EncapsulatedTUI:
 
         @kb.add("enter")
         def _(event: Any) -> None:
+            now = time.monotonic()
+            if (now - self._last_key_time) < 0.03:
+                self.input_buffer.insert_text("\n")
+                self._last_key_time = now
+                return
+            self._last_key_time = now
             self._on_submit(self.input_buffer)
             self.input_buffer.text = ""
+
+        @kb.add("<any>")
+        def _(event: Any) -> None:
+            self._last_key_time = time.monotonic()
+            event.app.current_buffer.insert_text(event.data)
+
+        @kb.add("c-x")
+        def _(event: Any) -> None:
+            cleared = 0
+            while not self._msg_queue.empty():
+                try:
+                    self._msg_queue.get_nowait()
+                    self._msg_queue.task_done()
+                    cleared += 1
+                except Exception:
+                    break
+            self.warn(f"[Ctrl+X] Cola vaciada ({cleared} mensajes descartados).")
 
         @kb.add("escape", "enter")
         def _(event: Any) -> None:
