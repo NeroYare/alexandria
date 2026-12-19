@@ -19,7 +19,7 @@ from tools import TOOLS, clear_read_files, execute_tool, tool_schemas
 AGENT_NAME = "Alexandria"
 PROJECT_FILE = "AGENT.md"
 MAX_PROJECT_CHARS = 8000
-MAX_STRIKES = 4   # atascos (llamada repetida / mismo error) antes de detenerse con un informe
+MAX_STRIKES = 8   # atascos (llamada repetida / mismo error) antes de detenerse con un informe
 
 
 # --------------------------------------------------------------------------- UI (contrato)

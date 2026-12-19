@@ -107,6 +107,20 @@ class EncapsulatedTUI:
             self._on_submit(self.input_buffer)
             self.input_buffer.text = ""
 
+        @kb.add("up")
+        def _(event: Any) -> None:
+            if self.input_buffer.document.cursor_position_row > 0:
+                self.input_buffer.cursor_up()
+            else:
+                self.input_buffer.history_backward()
+
+        @kb.add("down")
+        def _(event: Any) -> None:
+            if self.input_buffer.document.cursor_position_row < self.input_buffer.document.line_count - 1:
+                self.input_buffer.cursor_down()
+            else:
+                self.input_buffer.history_forward()
+
         @kb.add("<any>")
         def _(event: Any) -> None:
             self._last_key_time = time.monotonic()
@@ -191,6 +205,7 @@ class EncapsulatedTUI:
         def _(event: Any) -> None:
             self._auto_scroll = False
             self._scroll_row = max(0, self._scroll_row - 8)
+            self.chat_window.vertical_scroll = max(0, self.chat_window.vertical_scroll - 8)
             self._invalidate()
 
         @kb.add("pagedown")
@@ -198,6 +213,7 @@ class EncapsulatedTUI:
         def _(event: Any) -> None:
             self._auto_scroll = False
             self._scroll_row += 8
+            self.chat_window.vertical_scroll += 8
             self._invalidate()
 
         @kb.add("end")
@@ -316,6 +332,10 @@ class EncapsulatedTUI:
             self._auto_scroll = True
         else:
             self._scroll_row = max(0, self._scroll_row)
+        try:
+            self.chat_window.vertical_scroll = max(0, self._scroll_row - 12) if not self._auto_scroll else max(0, max_row - 5)
+        except Exception:
+            pass
         return to_formatted_text(ANSI(full_text))
 
     def _render_status(self) -> Any:
