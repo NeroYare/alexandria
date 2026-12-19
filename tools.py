@@ -202,6 +202,8 @@ def leer_archivo(ruta: str, desde_linea: Any = None, hasta_linea: Any = None) ->
 
 
 def escribir_archivo(ruta: str, contenido: Any) -> str:
+    if isinstance(contenido, str) and ('<tool_response>' in contenido or '<tool_call>' in contenido):
+        return 'ERROR: El contenido no puede ser <tool_response>. Escribe el codigo real completo del archivo.'
     p = _resolve(ruta)
     err = _validate_write_path(p)
     if err:
@@ -518,7 +520,7 @@ def web_search_status() -> str:
     """Una línea para el banner: qué buscador usará buscar_internet."""
     if _gemini_key():
         return f"Google con filtro Gemini ({_gemini_model()}) → respaldo: Google vía ddgs / DuckDuckGo"
-    return "Google vía ddgs → DuckDuckGo   (define GEMINI_API_KEY para activar el filtro Gemini)"
+    return "Playwright (Chromium) → ddgs / DuckDuckGo   (define GEMINI_API_KEY para activar el filtro Gemini)"
 
 
 def _clean_ddg_url(href: str) -> str:
@@ -629,6 +631,60 @@ def _ddgs_search(q: str) -> list[dict[str, Any]]:
         return list(DDGS(timeout=10).text(q, max_results=MAX_WEB_RESULTS))
 
 
+
+def _playwright_search(query: str) -> list[dict[str, str]]:
+    """Busca usando Chromium headless con Playwright para obtener resultados reales sin bloqueos."""
+    from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
+    from urllib.parse import quote_plus
+
+    results: list[dict[str, str]] = []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            context = browser.new_context(
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                locale="es-ES",
+            )
+            page = context.new_page()
+            page.goto(f"https://duckduckgo.com{quote_plus(query)}", timeout=15000, wait_until="domcontentloaded")
+            items = page.locator(".result")
+            count = min(items.count(), MAX_WEB_RESULTS)
+            for i in range(count):
+                item = items.nth(i)
+                a = item.locator(".result__a").first
+                if a.count() == 0:
+                    continue
+                title = a.inner_text().strip()
+                href = _clean_ddg_url(a.get_attribute("href") or "")
+                snip = item.locator(".result__snippet").first
+                body = snip.inner_text().strip() if snip.count() > 0 else ""
+                if title and href:
+                    results.append({"title": title, "href": href, "body": body})
+        finally:
+            browser.close()
+    return results
+
+
+def _playwright_read_url(target: str) -> str:
+    """Renderiza una pagina con Chromium (Playwright) cuando requests recibe 403 o requiere JS."""
+    from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            context = browser.new_context(
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                locale="es-ES",
+            )
+            page = context.new_page()
+            page.goto(target, timeout=20000, wait_until="domcontentloaded")
+            page.wait_for_timeout(1200)
+            html_content = page.content()
+        finally:
+            browser.close()
+    return _html_to_text(html_content)
+
+
 def buscar_internet(query: str) -> str:
     """Busca en internet. Orden: 1) Google con filtro Gemini (si hay GEMINI_API_KEY), 2) Google vía ddgs,
     3) DuckDuckGo HTML. Devuelve un resumen/5 resultados con título, URL y texto."""
@@ -649,12 +705,18 @@ def buscar_internet(query: str) -> str:
     results: list[dict[str, Any]] = []
     engine = ""
     try:
-        results = _ddgs_search(q)
-        engine = "Google/DuckDuckGo vía ddgs"
-    except ImportError:
-        notes.append("ddgs no está instalado (pip install ddgs)")
-    except Exception as exc:  # noqa: BLE001
-        notes.append(f"ddgs falló ({type(exc).__name__})")
+        results = _playwright_search(q)
+        engine = 'Playwright (Chromium)'
+    except Exception as exc:
+        notes.append(f'Playwright ({type(exc).__name__})')
+    if not results:
+        try:
+            results = _ddgs_search(q)
+            engine = "Google/DuckDuckGo vía ddgs"
+        except ImportError:
+            notes.append("ddgs no está instalado (pip install ddgs)")
+        except Exception as exc:  # noqa: BLE001
+            notes.append(f"ddgs falló ({type(exc).__name__})")
     if not results:
         try:
             results = _ddg_html_fallback(q)
@@ -685,17 +747,29 @@ def leer_url(url: str) -> str:
             return "ERROR: solo se admiten URLs http:// o https://."
         target = "https://" + target
 
+    text = ""
     try:
         resp = requests.get(target, headers={"User-Agent": USER_AGENT}, timeout=WEB_TIMEOUT)
         resp.raise_for_status()
+        content_type = (resp.headers.get("Content-Type") or "").lower()
+        if "html" in content_type or "<html" in resp.text[:500].lower():
+            text = _html_to_text(resp.text)
+        else:
+            text = resp.text.strip()
     except requests.RequestException as exc:
-        return f"ERROR al descargar {target}: {exc}"
+        try:
+            text = _playwright_read_url(target)
+        except Exception:
+            return f"ERROR al descargar {target}: {exc}"
+    if len(text.strip()) < 120:
+        try:
+            pw_text = _playwright_read_url(target)
+            if len(pw_text.strip()) > len(text.strip()):
+                text = pw_text
+        except Exception:
+            pass
 
-    content_type = (resp.headers.get("Content-Type") or "").lower()
-    if "html" in content_type or "<html" in resp.text[:500].lower():
-        text = _html_to_text(resp.text)
-    else:
-        text = resp.text.strip()
+
 
     if not text:
         return f"(la URL {target} no devolvió texto legible)"
