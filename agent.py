@@ -19,7 +19,7 @@ from tools import TOOLS, clear_read_files, execute_tool, tool_schemas
 AGENT_NAME = "Alexandria"
 PROJECT_FILE = "AGENT.md"
 MAX_PROJECT_CHARS = 8000
-MAX_STRIKES = 8   # atascos (llamada repetida / mismo error) antes de detenerse con un informe
+MAX_STRIKES = 4   # atascos (llamada repetida / mismo error) antes de detenerse con un informe
 
 
 # --------------------------------------------------------------------------- UI (contrato)
@@ -213,10 +213,16 @@ def _used_commands(attempts: list[tuple[str, str, str]], limit: int = 5) -> str:
 
 
 def _unstick_hint(strikes: int, prev_obs: str, attempts: list[tuple[str, str, str]]) -> str:
+    if _failed(prev_obs):
+        return (
+            "AVISO DEL SISTEMA: Esa llamada ya FALLÓ antes con:\n"
+            f"{prev_obs}\n"
+            "PROHIBIDO repetirla. Cambia de ruta o de herramienta ahora mismo (por ejemplo, usa `listar_directorio` en la carpeta padre o `buscar_internet`)."
+        )
     return (
-        'AVISO DEL SISTEMA: Ya ejecutaste esta misma llamada antes y obtuviste:\n'
-        f'{prev_obs}\n'
-        'NO repitas la llamada ni crees archivos de prueba. Usa esta informacion que ya tienes para responder directamente al usuario AHORA MISMO.'
+        "AVISO DEL SISTEMA: Ya obtuviste este resultado:\n"
+        f"{prev_obs}\n"
+        "NO repitas la misma llamada. Avanza al siguiente paso o responde al usuario con esta información."
     )
 
 def _stale_error_hint(count: int) -> str:
@@ -259,7 +265,7 @@ class Agent:
         auto: bool = False,
         plan_mode: Optional[bool] = None,
         max_messages: int = 0,
-        max_chars: int = 49152,
+        max_chars: int = 24000,
     ) -> None:
         self.client = client
         self.ui = ui
@@ -345,13 +351,13 @@ class Agent:
                 dropped += user_idx[1] - 1
                 del self.messages[1:user_idx[1]]
 
-        # 3) Último recurso: observaciones del turno actual, salvo las dos más recientes.
-        if self.history_chars() > budget:
-            tool_idx = [i for i, m in enumerate(self.messages) if m["role"] == "tool"]
+        # 3) Compactar observaciones del turno actual (salvo las dos más recientes) cuando hay > 3 llamadas.
+        tool_idx = [i for i, m in enumerate(self.messages) if m["role"] == "tool"]
+        if len(tool_idx) > 3 or self.history_chars() > budget:
             for i in tool_idx[:-2]:
                 content = self.messages[i]["content"]
-                if len(content) > 1200:
-                    self.messages[i]["content"] = content[:1200] + "\n[... recortado para ahorrar contexto ...]"
+                if len(content) > 900:
+                    self.messages[i]["content"] = content[:900] + "\n[... recortado para ahorrar contexto ...]"
 
         if dropped:
             self.ui.info(f"(historial recortado: {dropped} mensajes antiguos descartados por límite de contexto)")
@@ -449,7 +455,7 @@ class Agent:
                 continue
 
             if (
-                not tool_calls and giveup_nudges < 2 and content.strip()
+                not tool_calls and not self.plan_mode and giveup_nudges < 2 and content.strip()
                 and any(p in content.lower() for p in ("asistente de texto", "no tengo la capacidad", "no puedo acceder", "no puedo ejecutar", "manualmente en tu terminal", "```sh", "```bash", "```powershell", "```cmd"))
             ):
                 giveup_nudges += 1
@@ -466,6 +472,20 @@ class Agent:
 
             if not tool_calls:
                 if not content.strip():
+                    if giveup_nudges < 2:
+                        giveup_nudges += 1
+                        self._temp_bump = min(0.6, self._temp_bump + 0.25)
+                        self.messages.pop()  # quita el mensaje vacío del historial
+                        self.messages.append({
+                            "role": "user",
+                            "content": (
+                                "SISTEMA: Tu respuesta salió vacía. No te detengas en blanco: "
+                                "si aún falta información, llama a `listar_directorio` o `buscar_internet` con parámetros nuevos; "
+                                "si ya tienes los datos, escribe la respuesta final al usuario ahora."
+                            ),
+                        })
+                        self.ui.warn("Respuesta vacía del modelo; reintentando con nuevo enfoque…")
+                        continue
                     self.ui.warn("El modelo devolvió una respuesta vacía.")
                 elif not shown:
                     self.ui.stream_token(content)
@@ -561,7 +581,7 @@ class Agent:
                 state["buf"] = ""
             elif state["visible"]:
                 state["buf"] += piece
-                if "<tool_response" in state["buf"] or "<tool_call" in state["buf"]:
+                if any(tag in state["buf"] for tag in ("<tool_response", "<tool_call", "```json", "{\"name\":")):
                     state["visible"] = False
                     self.ui.stream_end()
                 else:
@@ -572,9 +592,18 @@ class Agent:
         if self._temp_bump:                          # atascado: más variedad para salir del bucle
             self.client.temperature = min(0.9, base_temp + self._temp_bump)
         self.ui.thinking_start()
+        anchored_messages = [dict(m) for m in self.messages]
+        if anchored_messages and anchored_messages[-1].get("role") in ("user", "tool"):
+            anchor = (
+                "\n\n[NÚCLEO ALEXANDRIA | MODO: /plan (SOLO LECTURA) — No puedes escribir ni ejecutar comandos; investiga y propón el plan para /auto.]"
+                if self.plan_mode else
+                "\n\n[NÚCLEO ALEXANDRIA | MODO: /auto — Eres un agente autónomo con herramientas reales (escribir_archivo, reemplazar_texto, ejecutar_comando, buscar_internet). Nunca te excuses ni delegues al usuario: ejecuta el siguiente paso real.]"
+            )
+            anchored_messages[-1]["content"] = (anchored_messages[-1].get("content") or "") + anchor
+
         try:
             reply = self.client.chat(
-                self.messages,
+                anchored_messages,
                 tools=tool_schemas(read_only=self.plan_mode),
                 on_token=on_token,
             )

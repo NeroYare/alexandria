@@ -164,7 +164,10 @@ def _truncate(text: str, limit: int) -> str:
 def leer_archivo(ruta: str, desde_linea: Any = None, hasta_linea: Any = None) -> str:
     p = _resolve(ruta)
     if not p.exists():
-        return f"ERROR: el archivo no existe: {p}"
+        return (
+            f"ERROR: el archivo no existe: {p}. "
+            "No inventes nombres de archivo ni pidas ayuda al usuario: usa `listar_directorio` en la subcarpeta más cercana para ver los archivos reales."
+        )
     if p.is_dir():
         return f"ERROR: {p} es un directorio; usa listar_directorio."
     size = p.stat().st_size
@@ -272,7 +275,7 @@ def listar_directorio(ruta: str = ".", profundidad: Any = 1) -> str:
     if not root.is_dir():
         return f"ERROR: {root} es un archivo, no un directorio."
 
-    depth = min(max(_to_int(profundidad) or 1, 1), 4)
+    depth = min(max(_to_int(profundidad) or 1, 1), 8)
     lines: list[str] = []
     state = {"count": 0, "truncated": False}
 
@@ -637,42 +640,69 @@ def _format_gemini(query: str, text: str, sources: list[tuple[str, str]]) -> str
 
 
 def _ddgs_search(q: str) -> list[dict[str, Any]]:
-    """Metabuscador ddgs con Google en primer lugar (si la versión instalada no admite el parámetro, usa el modo auto)."""
+    """Metabuscador ddgs probando backends individuales estables."""
     from ddgs import DDGS  # type: ignore[import-not-found]
 
-    try:
-        return list(DDGS(timeout=10).text(q, max_results=MAX_WEB_RESULTS, backend="google, duckduckgo, brave, bing"))
-    except Exception:  # noqa: BLE001 - versión antigua o backend caído: reintenta en modo automático
-        return list(DDGS(timeout=10).text(q, max_results=MAX_WEB_RESULTS))
-
+    for backend in ("bing", "brave", "duckduckgo", "auto"):
+        try:
+            res = list(DDGS(timeout=10).text(q, max_results=MAX_WEB_RESULTS, backend=backend))
+            good = _usable(res)
+            if good:
+                return good
+        except TypeError:
+            res = list(DDGS(timeout=10).text(q, max_results=MAX_WEB_RESULTS))
+            good = _usable(res)
+            if good:
+                return good
+        except Exception:  # noqa: BLE001
+            continue
+    return []
 
 
 def _playwright_search(query: str) -> list[dict[str, str]]:
-    from playwright.sync_api import sync_playwright
-    from urllib.parse import quote_plus
+    from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
+    from urllib.parse import urlencode
+
     results: list[dict[str, str]] = []
+    qs = urlencode({"q": query})
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True, args=['--disable-blink-features=AutomationControlled'])
+        browser = pw.chromium.launch(headless=True, args=["--disable-blink-features=AutomationControlled"])
         try:
-            ctx = browser.new_context(user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', locale='es-ES')
+            ctx = browser.new_context(
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                locale="es-ES",
+            )
             page = ctx.new_page()
-            page.goto(f"https://google.com/search?q={quote_plus(query)}&hl=es", timeout=12000, wait_until='domcontentloaded')
-            for g in page.locator('div.g').all()[:MAX_WEB_RESULTS]:
-                a = g.locator('a').first
-                h3 = g.locator('h3').first
-                if a.count() and h3.count():
-                    href = a.get_attribute('href') or ''
-                    if href.startswith('http') and 'google.com' not in href:
-                        results.append({'title': h3.inner_text().strip(), 'href': href, 'body': g.inner_text()[:220].replace('\n', ' ')})
-            if not results:
-                page.goto(f"https://duckduckgo.com/html/?q={quote_plus(query)}", timeout=12000, wait_until='domcontentloaded')
-                for item in page.locator('.result').all()[:MAX_WEB_RESULTS]:
-                    a = item.locator('.result__a').first
+            try:
+                page.goto("https://bing.com?" + qs, timeout=12000, wait_until="domcontentloaded")
+                page.wait_for_selector("li.b_algo", timeout=4000)
+                for item in page.locator("li.b_algo").all()[:MAX_WEB_RESULTS]:
+                    a = item.locator("h2 a").first
                     if a.count():
-                        href = _clean_ddg_url(a.get_attribute('href') or '')
-                        snip = item.locator('.result__snippet').first
-                        if href.startswith('http'):
-                            results.append({'title': a.inner_text().strip(), 'href': href, 'body': snip.inner_text().strip() if snip.count() else ''})
+                        href = (a.get_attribute("href") or "").strip()
+                        snip = item.locator(".b_caption p, p").first
+                        if href.startswith(("http://", "https://")) and "bing.com" not in href:
+                            results.append({
+                                "title": a.inner_text().strip(),
+                                "href": href,
+                                "body": snip.inner_text().strip()[:240] if snip.count() else "",
+                            })
+            except Exception:  # noqa: BLE001
+                pass
+
+            if not results:
+                try:
+                    page.goto("https://duckduckgo.com?" + qs, timeout=12000, wait_until="domcontentloaded")
+                    page.wait_for_selector("a.result-link", timeout=4000)
+                    links = page.locator("a.result-link").all()[:MAX_WEB_RESULTS]
+                    snips = page.locator("td.result-snippet").all()
+                    for idx, a in enumerate(links):
+                        href = _clean_ddg_url(a.get_attribute("href") or "")
+                        if href.startswith(("http://", "https://")):
+                            body = snips[idx].inner_text().strip()[:240] if idx < len(snips) else ""
+                            results.append({"title": a.inner_text().strip(), "href": href, "body": body})
+                except Exception:  # noqa: BLE001
+                    pass
         finally:
             browser.close()
     return results
@@ -717,21 +747,21 @@ def buscar_internet(query: str) -> str:
     engine = ""
 
     try:
-        raw_pw = _playwright_search(q)
-        results = _usable(raw_pw) if "_usable" in globals() else raw_pw
-        engine = "Google/DuckDuckGo vía Playwright"
+        raw = _ddgs_search(q)
+        results = _usable(raw) if "_usable" in globals() else raw
+        if raw and not results:
+            notes.append("ddgs devolvió enlaces no válidos")
+        engine = "Google/DuckDuckGo vía ddgs"
     except Exception as exc:
-        notes.append(f"Playwright ({type(exc).__name__})")
+        notes.append(f"ddgs ({type(exc).__name__})")
 
     if not results:
         try:
-            raw = _ddgs_search(q)
-            results = _usable(raw) if "_usable" in globals() else raw
-            if raw and not results:
-                notes.append("ddgs devolvió enlaces no válidos")
-            engine = "Google/DuckDuckGo vía ddgs"
+            raw_pw = _playwright_search(q)
+            results = _usable(raw_pw) if "_usable" in globals() else raw_pw
+            engine = "Bing/DuckDuckGo vía Playwright"
         except Exception as exc:
-            notes.append(f"ddgs ({type(exc).__name__})")
+            notes.append(f"Playwright ({type(exc).__name__})")
 
     if not results:
         try:
@@ -741,7 +771,8 @@ def buscar_internet(query: str) -> str:
             return f"ERROR al buscar en internet ({type(exc).__name__}): {exc}" + (" | " + "; ".join(notes) if notes else "")
 
     if not results:
-        return f"Sin resultados para: {q}"
+        extra = (" (" + "; ".join(notes) + ")") if notes else ""
+        return f"Sin resultados para: {q}{extra}"
 
     lines = [f"[Búsqueda: {engine}]", WEB_BANNER] + [f"Nota: {n}" for n in notes] + [f"Consulta: {q}", ""]
     items: list[str] = []
@@ -884,7 +915,7 @@ TOOLS: dict[str, Tool] = {
                 "type": "object",
                 "properties": {
                     "ruta": {"type": "string", "description": "Directorio a listar. Por defecto '.'."},
-                    "profundidad": {"type": "integer", "description": "Niveles de subcarpetas a mostrar (1 a 4). Por defecto 1."},
+                    "profundidad": {"type": "integer", "description": "Niveles de subcarpetas a mostrar (1 a 8). Por defecto 1."},
                 },
                 "required": [],
             },
