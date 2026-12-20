@@ -33,8 +33,8 @@ except ImportError:
     msvcrt = None  # type: ignore[assignment]
     HAS_MSVCRT = False
 
-DEFAULT_MODELS = ("qwen2.5:3b", "qwen2.5-coder:3b")
-SUGGESTED_MODELS = ["qwen2.5:3b", "qwen2.5-coder:3b", "qwen2.5:7b", "qwen2.5-coder:7b"]
+DEFAULT_MODELS = ("alexandria:3b", "qwen2.5-coder:3b", "qwen2.5:3b")
+SUGGESTED_MODELS = ["alexandria:3b", "qwen2.5-coder:3b", "qwen2.5:3b", "qwen2.5-coder:7b"]
 
 # --------------------------------------------------------------------------- colores ANSI
 if os.name == "nt":
